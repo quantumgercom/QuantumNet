@@ -9,13 +9,11 @@ class Clock:
     - Tracking the current timeslot (now)
     - Scheduling future events via schedule()
     - Advancing time event-by-event via step(), or draining via run()
-    - Recording events via emit(), without advancing time
-    - Maintaining a complete event history (history)
+    - Recording and dispatching events via emit(), without advancing time
     """
 
     def __init__(self):
         self._timeslot = 0
-        self._history = []
         self._event_queue = []   # min-heap: (timeslot, seq, callback, kwargs)
         self._seq = 0            # FIFO tie-breaker for same-timeslot events
         self._event_callbacks = {}
@@ -25,11 +23,6 @@ class Clock:
     def now(self) -> int:
         """Return the current timeslot."""
         return self._timeslot
-
-    @property
-    def history(self) -> list:
-        """Return the complete event history."""
-        return list(self._history)
 
     def schedule(self, delay: int, callback, **kwargs):
         """
@@ -84,15 +77,13 @@ class Clock:
 
     def emit(self, event_name: str, **data):
         """
-        Record an event in the history at the current timeslot, without advancing time.
+        Emit an event at the current timeslot, without advancing time.
         Fires callbacks registered for the specific event and all wildcard listeners.
 
         Args:
             event_name (str): Event name.
             **data: Additional event data.
         """
-        entry = {'timeslot': self._timeslot, 'event': event_name, **data}
-        self._history.append(entry)
         if event_name in self._event_callbacks:
             for callback in self._event_callbacks[event_name]:
                 callback(self, **data)

@@ -26,30 +26,49 @@ class NetworkLayer:
             str: String representation of the network layer."""
         return 'Network Layer'
 
-    def short_route_valid(self, alice: int, bob: int) -> list:
-        """
-        Choose the best route between two hosts with additional criteria.
+    def _is_virtual_edge(self, u: int, v: int) -> bool:
+        """Return True if the edge (u, v) is marked as a virtual channel."""
+        return bool(self._context.graph.edges[u, v].get('virtual', False))
 
-        Args:
-            alice (int): Source host ID.
-            bob (int): Destination host ID.
+    def _physical_graph_view(self):
+        """Return a graph view containing only physical links (ignoring virtual channels)."""
+        return nx.subgraph_view(
+            self._context.graph,
+            filter_edge=lambda u, v: not self._is_virtual_edge(u, v),
+        )
 
-        Returns:
-            list or None: List with the best route between hosts or None if no valid route exists.
-        """
-        self._context.clock.emit('route_lookup', alice=alice, bob=bob)
-        self.logger.log(f'Timeslot {self._context.clock.now}: Looking for valid route between {alice} and {bob}.')
+    def _virtual_graph_view(self):
+        """Return a graph view containing physical links and virtual channels with available EPRs."""
+        return nx.subgraph_view(
+            self._context.graph,
+            filter_edge=lambda u, v: (
+                not self._is_virtual_edge(u, v)
+                or len(self._context.get_eprs_from_edge(u, v)) > 0
+            ),
+        )
 
+    def _validate_endpoints(self, alice: int, bob: int) -> bool:
+        """Validate that both endpoint host IDs are non-None and exist in the graph."""
         if alice is None or bob is None:
             self.logger.log('Invalid host IDs provided.')
-            return None
+            return False
 
         if not self._context.graph.has_node(alice) or not self._context.graph.has_node(bob):
             self.logger.log(f'One of the nodes ({alice} or {bob}) does not exist in the graph.')
+            return False
+
+        return True
+
+    def _find_shortest_valid_route(self, alice: int, bob: int, graph) -> list | None:
+        """Find the shortest path in *graph* where every hop has at least one EPR pair."""
+        self._context.clock.emit('route_lookup', alice=alice, bob=bob)
+        self.logger.log(f'Timeslot {self._context.clock.now}: Looking for valid route between {alice} and {bob}.')
+
+        if not self._validate_endpoints(alice, bob):
             return None
 
         try:
-            all_shortest_paths = list(nx.all_shortest_paths(self._context.graph, alice, bob))
+            all_shortest_paths = list(nx.all_shortest_paths(graph, alice, bob))
         except nx.NetworkXNoPath:
             self.logger.log(f'No route found between {alice} and {bob}')
             return None
@@ -74,6 +93,68 @@ class NetworkLayer:
         self.logger.log('No valid route found.')
         return None
 
+    def short_route_physical(self, alice: int, bob: int, require_eprs: bool = True) -> list | None:
+        """
+        Choose the shortest route considering only physical links (ignoring virtual channels).
+
+        Args:
+            alice (int): Source host ID.
+            bob (int): Destination host ID.
+            require_eprs (bool): If True, require at least one EPR pair on every hop.
+
+        Returns:
+            list or None: Shortest physical route or None if no route exists.
+        """
+        physical_graph = self._physical_graph_view()
+        if require_eprs:
+            return self._find_shortest_valid_route(alice, bob, physical_graph)
+
+        if not self._validate_endpoints(alice, bob):
+            return None
+
+        try:
+            route = list(nx.shortest_path(physical_graph, alice, bob))
+        except nx.NetworkXNoPath:
+            self.logger.log(f'No path between {alice} and {bob}.')
+            return None
+
+        if len(route) < 2:
+            self.logger.log(f'Invalid route between {alice} and {bob}.')
+            return None
+
+        return route
+
+    def short_route_virtual(self, alice: int, bob: int) -> list | None:
+        """
+        Choose the shortest valid route considering physical links and virtual channels
+        that currently hold available EPR pairs.
+
+        Args:
+            alice (int): Source host ID.
+            bob (int): Destination host ID.
+
+        Returns:
+            list or None: Shortest valid route or None if no valid route exists.
+        """
+        return self._find_shortest_valid_route(alice, bob, self._virtual_graph_view())
+
+    def short_route_valid(self, alice: int, bob: int, include_virtual: bool = True) -> list | None:
+        """
+        Choose the best route between two hosts with additional criteria.
+
+        Args:
+            alice (int): Source host ID.
+            bob (int): Destination host ID.
+            include_virtual (bool): If True (default), include virtual channels with
+                available EPR pairs. If False, consider only physical links.
+
+        Returns:
+            list or None: List with the best route between hosts or None if no valid route exists.
+        """
+        if include_virtual:
+            return self.short_route_virtual(alice, bob)
+        return self.short_route_physical(alice, bob, require_eprs=True)
+
     def entanglement_swapping(self, alice: int = None, bob: int = None, on_complete=None):
         """
         Schedule entanglement swapping across the shortest valid route. Fire-and-forget.
@@ -87,7 +168,7 @@ class NetworkLayer:
             bob (int, optional): Destination host ID.
             on_complete: Optional callback(success=bool).
         """
-        route = self.short_route_valid(alice, bob)
+        route = self.short_route_physical(alice, bob, require_eprs=True)
 
         if route is None or len(route) < 2:
             self.logger.log('Could not determine a valid route.')
@@ -171,7 +252,7 @@ class NetworkLayer:
             )
 
             if not self._context.graph.has_edge(node1, node3):
-                self._context.graph.add_edge(node1, node3, eprs=[])
+                self._context.graph.add_edge(node1, node3, eprs=[], virtual=True)
 
             self._physical_layer.add_epr_to_channel(epr_virtual, (node1, node3))
             self._physical_layer.remove_epr_from_channel(epr1, (node1, node2))
@@ -204,16 +285,9 @@ class NetworkLayer:
                 accept any successfully created EPR pair regardless of fidelity.
             on_complete: Optional callback(success=bool).
         """
-        try:
-            route = list(nx.shortest_path(self._context.graph, alice, bob))
-        except nx.NetworkXNoPath:
-            self.logger.log(f'No path between {alice} and {bob}.')
-            if on_complete is not None:
-                on_complete(success=False)
-            return
+        route = self.short_route_physical(alice, bob, require_eprs=False)
 
-        if len(route) < 2:
-            self.logger.log(f'Invalid route between {alice} and {bob}.')
+        if route is None:
             if on_complete is not None:
                 on_complete(success=False)
             return

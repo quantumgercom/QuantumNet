@@ -112,19 +112,6 @@ Assinatura obrigatória: `callback(clock, event_name, **data)`.
 
 ---
 
-## Histórico
-
-Todos os eventos emitidos ficam acessíveis em `clock.history` — uma lista de dicionários em ordem cronológica.
-
-```python
-for entry in clock.history:
-    print(entry['timeslot'], entry['event'])
-```
-
-Cada entrada tem pelo menos `timeslot` e `event`, mais os campos extras passados no `emit`.
-
----
-
 ## Fluxo Típico de Uso com a Rede
 
 ```python
@@ -143,7 +130,6 @@ clock.on('epr_created', lambda c, **d: print(f"EPR criado: {d}"))
 clock.run()
 
 print(f"Simulação encerrada no timeslot {clock.now}")
-print(f"Total de eventos: {len(clock.history)}")
 ```
 
 ### Com MetricsCollector (coleta automática para CSV)
@@ -173,8 +159,7 @@ O `MetricsCollector` usa `listen_all` internamente para capturar todos os evento
 | `schedule(delay, fn, **kw)` | Agenda `fn` para daqui `delay` ticks | Não |
 | `step()` | Executa todos os eventos do próximo tick | Sim |
 | `run()` | Executa todos os eventos até a fila esvaziar | Sim |
-| `emit(name, **data)` | Registra evento no histórico e dispara listeners | Não |
+| `emit(name, **data)` | Dispara listeners do evento | Não |
 | `on(name, fn)` | Registra listener para evento específico | Não |
 | `listen_all(fn)` | Registra listener para todos os eventos | Não |
 | `clock.now` | Timeslot atual | — |
-| `clock.history` | Lista de todos os eventos emitidos | — |

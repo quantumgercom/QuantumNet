@@ -213,7 +213,11 @@ class ApplicationLayer:
 
     def _nepr_measure(self, alice_id, bob_id, num_pairs, on_complete):
         """Consume and measure EPR pairs at the scheduled timeslot."""
-        eprs = self._context.get_eprs_from_edge(alice_id, bob_id)
+        eprs = (
+            self._context.get_eprs_from_edge(alice_id, bob_id)
+            if self._context.graph.has_edge(alice_id, bob_id)
+            else []
+        )
         pairs_to_measure = min(num_pairs, len(eprs))
 
         measurements = []
